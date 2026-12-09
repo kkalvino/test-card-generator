@@ -1,11 +1,16 @@
 package com.research.testcard
 
+import android.content.ContentValues
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.method.ScrollingMovementMethod
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import java.io.File
@@ -114,8 +119,12 @@ class MainActivity : AppCompatActivity() {
         val genBtn = findViewById<Button>(R.id.genBtn)
         val copyBtn = findViewById<Button>(R.id.copyBtn)
         val saveBtn = findViewById<Button>(R.id.saveBtn)
+        val clearBtn = findViewById<Button>(R.id.clearBtn)
         val output = findViewById<TextView>(R.id.output)
+        val outputScroll = findViewById<ScrollView>(R.id.outputScroll)
+        val mainScroll = findViewById<ScrollView>(R.id.mainScroll)
         val status = findViewById<TextView>(R.id.status)
+        output.movementMethod = ScrollingMovementMethod()
 
         brandSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, brands)
         dateModeSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("Random", "Range"))
@@ -153,6 +162,14 @@ class MainActivity : AppCompatActivity() {
             val lines = (1..qty).map { makeOne(brand, dateMode, fd, fm, fy, td, tm, ty) }
             output.text = lines.joinToString("\n")
             status.text = "$qty test cards generated — ${brand.name} (BIN ${brand.prefix}) — $dateMode date — dummy data only"
+            // Scroll the whole screen down to the results, and the results box to the top.
+            outputScroll.post { outputScroll.scrollTo(0, 0) }
+            mainScroll.post { mainScroll.scrollTo(0, outputScroll.top) }
+        }
+
+        clearBtn.setOnClickListener {
+            output.text = ""
+            status.text = "Cleared — ready for new cards"
         }
 
         copyBtn.setOnClickListener {
@@ -162,9 +179,38 @@ class MainActivity : AppCompatActivity() {
         }
 
         saveBtn.setOnClickListener {
-            val file = File(getExternalFilesDir(null), "dummy-test-cards.txt")
-            FileOutputStream(file).use { it.write(output.text.toString().toByteArray()) }
-            status.text = "Saved to ${file.absolutePath}"
+            val text = output.text.toString()
+            if (text.isBlank()) {
+                status.text = "Nothing to save — generate cards first"
+                Toast.makeText(this, "Nothing to save — generate cards first", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            try {
+                // Save to Downloads via MediaStore (visible in Files/Downloads).
+                // The old getExternalFilesDir() path was hidden from the user.
+                val fileName = "dummy-test-cards.txt"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (uri == null) throw IllegalStateException("Could not create file in Downloads")
+                    contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+                    status.text = "Saved to Downloads/$fileName"
+                    Toast.makeText(this, "Saved to Downloads/$fileName", Toast.LENGTH_LONG).show()
+                } else {
+                    val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    val file = File(downloads, fileName)
+                    FileOutputStream(file).use { it.write(text.toByteArray()) }
+                    status.text = "Saved to ${file.absolutePath}"
+                    Toast.makeText(this, "Saved to ${file.absolutePath}", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                status.text = "Save failed: ${e.message}"
+                Toast.makeText(this, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
