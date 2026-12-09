@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import java.io.File
@@ -32,6 +34,22 @@ class MainActivity : AppCompatActivity() {
         Brand("RuPay", "60", 16, 3)
     )
 
+    // Detect brand from BIN as soon as the user types it.
+    private fun detectBrand(bin: String): Brand {
+        val b = bin.trim()
+        return when {
+            b.startsWith("4") -> Brand("Visa", b, 16, 3)
+            b.startsWith("51") || b.startsWith("52") || b.startsWith("53") || b.startsWith("54") || b.startsWith("55") -> Brand("Mastercard", b, 16, 3)
+            b.startsWith("34") || b.startsWith("37") -> Brand("Amex", b, 15, 4)
+            b.startsWith("6011") || b.startsWith("65") -> Brand("Discover", b, 16, 3)
+            b.startsWith("35") -> Brand("JCB", b, 16, 3)
+            b.startsWith("36") || b.startsWith("38") -> Brand("Diners", b, 14, 3)
+            b.startsWith("62") -> Brand("UnionPay", b, 16, 3)
+            b.startsWith("60") -> Brand("RuPay", b, 16, 3)
+            else -> Brand("Unknown BIN", b, 16, 3)
+        }
+    }
+
     private fun luhnCheckDigit(body: String): Int {
         var sum = 0
         var dbl = true
@@ -47,14 +65,33 @@ class MainActivity : AppCompatActivity() {
         return (10 - (sum % 10)) % 10
     }
 
-    private fun makeOne(brand: Brand): String {
+    private fun pickExpiry(
+        mode: String,
+        fromDay: Int, fromMonth: Int, fromYear: Int,
+        toDay: Int, toMonth: Int, toYear: Int
+    ): Pair<Int, Int> {
+        if (mode != "Range") {
+            val year = Calendar.getInstance().get(Calendar.YEAR) + Random.nextInt(0, 9)
+            val month = 1 + Random.nextInt(0, 12)
+            return month to year
+        }
+        // Random date inside the day/month/year range, then use its month/year.
+        val from = Calendar.getInstance().apply { set(fromYear, fromMonth - 1, fromDay, 0, 0, 0) }
+        val to = Calendar.getInstance().apply { set(toYear, toMonth - 1, toDay, 23, 59, 59) }
+        val startMs = minOf(from.timeInMillis, to.timeInMillis)
+        val endMs = maxOf(from.timeInMillis, to.timeInMillis)
+        val picked = startMs + (Random.nextLong(endMs - startMs + 1))
+        val cal = Calendar.getInstance().apply { timeInMillis = picked }
+        return (cal.get(Calendar.MONTH) + 1) to cal.get(Calendar.YEAR)
+    }
+
+    private fun makeOne(brand: Brand, dateMode: String, fromD: Int, fromM: Int, fromY: Int, toD: Int, toM: Int, toY: Int): String {
         var body = brand.prefix
         while (body.length < brand.length - 1) {
             body += Random.nextInt(0, 10)
         }
         val number = body + luhnCheckDigit(body)
-        val year = Calendar.getInstance().get(Calendar.YEAR) + Random.nextInt(0, 9)
-        val month = 1 + Random.nextInt(0, 12)
+        val (month, year) = pickExpiry(dateMode, fromD, fromM, fromY, toD, toM, toY)
         val cvv = (1..brand.cvvLen).map { Random.nextInt(0, 10) }.joinToString("")
         return "$number|%02d|%02d|$cvv".format(month, year % 100)
     }
@@ -64,7 +101,16 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         val brandSpinner = findViewById<Spinner>(R.id.brandSpinner)
+        val binInput = findViewById<EditText>(R.id.binInput)
+        val detectedText = findViewById<TextView>(R.id.detectedText)
         val qtyInput = findViewById<EditText>(R.id.qtyInput)
+        val dateModeSpinner = findViewById<Spinner>(R.id.dateModeSpinner)
+        val fromDay = findViewById<EditText>(R.id.fromDay)
+        val fromMonth = findViewById<EditText>(R.id.fromMonth)
+        val fromYear = findViewById<EditText>(R.id.fromYear)
+        val toDay = findViewById<EditText>(R.id.toDay)
+        val toMonth = findViewById<EditText>(R.id.toMonth)
+        val toYear = findViewById<EditText>(R.id.toYear)
         val genBtn = findViewById<Button>(R.id.genBtn)
         val copyBtn = findViewById<Button>(R.id.copyBtn)
         val saveBtn = findViewById<Button>(R.id.saveBtn)
@@ -72,14 +118,41 @@ class MainActivity : AppCompatActivity() {
         val status = findViewById<TextView>(R.id.status)
 
         brandSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, brands)
+        dateModeSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("Random", "Range"))
         qtyInput.setText("100")
+        fromDay.setText("1"); fromMonth.setText("1"); fromYear.setText("2026")
+        toDay.setText("31"); toMonth.setText("12"); toYear.setText("2034")
+
+        // Live BIN detection: as soon as a BIN is typed, show which card it is.
+        binInput.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                val bin = s.toString().trim()
+                if (bin.isEmpty()) {
+                    detectedText.text = "No BIN typed — using brand above"
+                } else {
+                    val detected = detectBrand(bin)
+                    detectedText.text = "Detected: ${detected.name} — ${detected.length} digits, CVV ${detected.cvvLen} digits"
+                }
+            }
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
 
         genBtn.setOnClickListener {
             val qty = qtyInput.text.toString().toIntOrNull()?.coerceIn(1, 100000) ?: 100
-            val brand = brands[brandSpinner.selectedItemPosition]
-            val lines = (1..qty).map { makeOne(brand) }
+            val bin = binInput.text.toString().trim()
+            // BIN wins over the spinner: if a BIN is typed, build from that BIN.
+            val brand = if (bin.isNotEmpty()) detectBrand(bin) else brands[brandSpinner.selectedItemPosition]
+            val dateMode = dateModeSpinner.selectedItem.toString()
+            val fd = fromDay.text.toString().toIntOrNull()?.coerceIn(1, 31) ?: 1
+            val fm = fromMonth.text.toString().toIntOrNull()?.coerceIn(1, 12) ?: 1
+            val fy = fromYear.text.toString().toIntOrNull() ?: 2026
+            val td = toDay.text.toString().toIntOrNull()?.coerceIn(1, 31) ?: 31
+            val tm = toMonth.text.toString().toIntOrNull()?.coerceIn(1, 12) ?: 12
+            val ty = toYear.text.toString().toIntOrNull() ?: 2034
+            val lines = (1..qty).map { makeOne(brand, dateMode, fd, fm, fy, td, tm, ty) }
             output.text = lines.joinToString("\n")
-            status.text = "$qty test cards generated — ${brand.name} — dummy data only"
+            status.text = "$qty test cards generated — ${brand.name} (BIN ${brand.prefix}) — $dateMode date — dummy data only"
         }
 
         copyBtn.setOnClickListener {
