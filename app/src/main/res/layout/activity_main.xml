@@ -25,12 +25,69 @@
         android:layout_marginTop="16dp" />
 
     <EditText
+        android:id="@+id/binInput"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="BIN number (e.g. 414720) — type it, brand is detected"
+        android:inputType="number"
+        android:layout_marginTop="8dp" />
+
+    <TextView
+        android:id="@+id/detectedText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="No BIN typed — using brand above"
+        android:layout_marginTop="4dp" />
+
+    <EditText
         android:id="@+id/qtyInput"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:hint="Quantity (1 - 100000)"
         android:inputType="number"
         android:layout_marginTop="8dp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Expiry date"
+        android:textStyle="bold"
+        android:layout_marginTop="12dp" />
+
+    <Spinner
+        android:id="@+id/dateModeSpinner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="From — day / month / year"
+        android:layout_marginTop="8dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <EditText android:id="@+id/fromDay" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Day" android:inputType="number" />
+        <EditText android:id="@+id/fromMonth" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Month" android:inputType="number" />
+        <EditText android:id="@+id/fromYear" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Year" android:inputType="number" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="To — day / month / year"
+        android:layout_marginTop="8dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <EditText android:id="@+id/toDay" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Day" android:inputType="number" />
+        <EditText android:id="@+id/toMonth" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Month" android:inputType="number" />
+        <EditText android:id="@+id/toYear" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:hint="Year" android:inputType="number" />
+    </LinearLayout>
 
     <Button
         android:id="@+id/genBtn"
