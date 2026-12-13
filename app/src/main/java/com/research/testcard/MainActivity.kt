@@ -28,6 +28,32 @@ data class Brand(val name: String, val prefix: String, val length: Int, val cvvL
 
 class MainActivity : AppCompatActivity() {
 
+    private var lastFullText: String = ""
+
+    private fun saveTextToDownloads(text: String): String {
+        val fileName = "dummy-test-cards.txt"
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return "save failed"
+                contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
+                "Downloads/$fileName"
+            } else {
+                val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val file = File(downloads, fileName)
+                FileOutputStream(file).use { it.write(text.toByteArray()) }
+                file.absolutePath
+            }
+        } catch (e: Exception) {
+            "save failed: ${e.message}"
+        }
+    }
+
     private val brands = listOf(
         Brand("Visa", "4", 16, 3),
         Brand("Mastercard", "51", 16, 3),
@@ -160,8 +186,18 @@ class MainActivity : AppCompatActivity() {
             val tm = toMonth.text.toString().toIntOrNull()?.coerceIn(1, 12) ?: 12
             val ty = toYear.text.toString().toIntOrNull() ?: 2034
             val lines = (1..qty).map { makeOne(brand, dateMode, fd, fm, fy, td, tm, ty) }
-            output.text = lines.joinToString("\n")
-            status.text = "$qty test cards generated — ${brand.name} (BIN ${brand.prefix}) — $dateMode date — dummy data only"
+            lastFullText = lines.joinToString("\n")
+            if (qty >= 5000) {
+                // Do NOT render 5000+ lines in the UI — it freezes and kicks the user out.
+                // Show a 100-line preview only, and save the full amount as a TXT file in Downloads.
+                output.text = lines.take(100).joinToString("\n") + "\n\n... preview only (first 100 of $qty) — full $qty cards saved as TXT in Downloads"
+                val saved = saveTextToDownloads(lastFullText)
+                status.text = "$qty test cards — ${brand.name} (BIN ${brand.prefix}) — preview only, full file: $saved"
+                Toast.makeText(this, "Full $qty cards saved as TXT in Downloads", Toast.LENGTH_LONG).show()
+            } else {
+                output.text = lastFullText
+                status.text = "$qty test cards generated — ${brand.name} (BIN ${brand.prefix}) — $dateMode date — dummy data only"
+            }
             // Scroll the whole screen down to the results, and the results box to the top.
             outputScroll.post { outputScroll.scrollTo(0, 0) }
             mainScroll.post { mainScroll.scrollTo(0, outputScroll.top) }
@@ -169,17 +205,18 @@ class MainActivity : AppCompatActivity() {
 
         clearBtn.setOnClickListener {
             output.text = ""
+            lastFullText = ""
             status.text = "Cleared — ready for new cards"
         }
 
         copyBtn.setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("cards", output.text))
+            cm.setPrimaryClip(ClipData.newPlainText("cards", if (lastFullText.isNotEmpty()) lastFullText else output.text))
             status.text = "Copied"
         }
 
         saveBtn.setOnClickListener {
-            val text = output.text.toString()
+            val text = if (lastFullText.isNotEmpty()) lastFullText else output.text.toString()
             if (text.isBlank()) {
                 status.text = "Nothing to save — generate cards first"
                 Toast.makeText(this, "Nothing to save — generate cards first", Toast.LENGTH_SHORT).show()
