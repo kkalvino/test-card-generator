@@ -29,6 +29,24 @@ data class Brand(val name: String, val prefix: String, val length: Int, val cvvL
 class MainActivity : AppCompatActivity() {
 
     private var lastFullText: String = ""
+    private var pendingSaveText: String? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1001) {
+            val status = findViewById<TextView>(R.id.status)
+            val text = pendingSaveText
+            pendingSaveText = null
+            if (grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED && !text.isNullOrBlank()) {
+                val saved = saveTextToDownloads(text)
+                status.text = "Saved: $saved"
+                Toast.makeText(this, "Saved: $saved", Toast.LENGTH_LONG).show()
+            } else {
+                status.text = "Storage permission denied — cannot save to Downloads on this Android version"
+                Toast.makeText(this, "Storage permission denied", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     private fun saveTextToDownloads(text: String): String {
         val fileName = "dummy-test-cards-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) + ".txt"
@@ -62,7 +80,8 @@ class MainActivity : AppCompatActivity() {
         Brand("JCB", "3528", 16, 3),
         Brand("Diners", "36", 14, 3),
         Brand("UnionPay", "62", 16, 3),
-        Brand("RuPay", "60", 16, 3)
+        Brand("RuPay", "60", 16, 3),
+        Brand("Maestro", "6759", 16, 3)
     )
 
     // Detect brand from BIN as soon as the user types it.
@@ -107,17 +126,23 @@ class MainActivity : AppCompatActivity() {
         toDay: Int, toMonth: Int, toYear: Int
     ): Pair<Int, Int> {
         if (mode != "Range") {
+            // Uniform over the next 97 months, so the current year is not clustered.
             val now = Calendar.getInstance()
-            val curYear = now.get(Calendar.YEAR)
-            val curMonth = now.get(Calendar.MONTH) + 1
-            val year = curYear + Random.nextInt(0, 9)
-            val month = if (year == curYear) curMonth + Random.nextInt(0, 13 - curMonth)
-                        else 1 + Random.nextInt(0, 12)
-            return month to year
+            val offset = Random.nextInt(0, 97)
+            val total = (now.get(Calendar.YEAR) * 12 + now.get(Calendar.MONTH)) + offset
+            return (total % 12 + 1) to (total / 12)
         }
         // Random date inside the day/month/year range, then use its month/year.
         // Strict calendar: 31 Feb is an error, not silently rolled into March.
         fun strictCal(y: Int, m: Int, d: Int, endOfDay: Boolean): Calendar {
+            require(m in 1..12) { "Invalid month: $m" }
+            val leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+            val daysInMonth = when (m) {
+                2 -> if (leap) 29 else 28
+                4, 6, 9, 11 -> 30
+                else -> 31
+            }
+            require(d in 1..daysInMonth) { "Invalid date: $y-$m-$d does not exist" }
             val cal = Calendar.getInstance()
             cal.isLenient = false
             cal.clear()
@@ -139,8 +164,21 @@ class MainActivity : AppCompatActivity() {
         return (cal.get(Calendar.MONTH) + 1) to cal.get(Calendar.YEAR)
     }
 
-    private fun makeOne(brand: Brand, dateMode: String, fromD: Int, fromM: Int, fromY: Int, toD: Int, toM: Int, toY: Int): String {
-        var body = brand.prefix
+    private fun randomPrefix(brandName: String, fallback: String): String = when (brandName) {
+        "Visa" -> "4"
+        "Mastercard" -> if (Random.nextBoolean()) (51 + Random.nextInt(0, 5)).toString() else (2221 + Random.nextInt(0, 500)).toString()
+        "Amex" -> if (Random.nextBoolean()) "34" else "37"
+        "Discover" -> listOf("6011", "65", (644 + Random.nextInt(0, 6)).toString()).random()
+        "JCB" -> (3528 + Random.nextInt(0, 62)).toString()
+        "Diners" -> listOf((300 + Random.nextInt(0, 6)).toString(), "3095", "36", "38", "39").random()
+        "UnionPay" -> "62"
+        "RuPay" -> listOf("60", "81", "82", "508").random()
+        "Maestro" -> listOf("5018", "5020", "5038", "5893", "6304", "6759", "6761", "6762", "6763").random()
+        else -> fallback
+    }
+
+    private fun makeOne(brand: Brand, dateMode: String, fromD: Int, fromM: Int, fromY: Int, toD: Int, toM: Int, toY: Int, randomizePrefix: Boolean = false): String {
+        var body = if (randomizePrefix) randomPrefix(brand.name, brand.prefix) else brand.prefix
         while (body.length < brand.length - 1) {
             body += Random.nextInt(0, 10)
         }
@@ -206,10 +244,21 @@ class MainActivity : AppCompatActivity() {
             val qty = qtyRaw
             val bin = binInput.text.toString().filter { it.isDigit() }
             // BIN wins over the spinner: if a BIN is typed, build from that BIN.
+            // From the spinner, pick a random valid prefix for the brand (not always 51 etc).
             val brand = if (bin.isNotEmpty()) detectBrand(bin) else brands[brandSpinner.selectedItemPosition]
+            val randomizePrefix = bin.isEmpty()
             if (bin.isNotEmpty() && bin.length >= brand.length) {
                 status.text = "BIN is too long: ${brand.name} is ${brand.length} digits, BIN must be shorter"
                 Toast.makeText(this, "BIN is too long for ${brand.name} (${brand.length} digits)", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            // N1: with a long BIN only few unique numbers exist. Say so, do not silently deliver less.
+            val freeDigits = brand.length - 1 - brand.prefix.length
+            var maxPossible = 1L
+            repeat(freeDigits) { maxPossible *= 10L }
+            if (qty.toLong() > maxPossible) {
+                status.text = "Only $maxPossible unique cards possible with BIN ${brand.prefix} — reduce quantity or shorten BIN"
+                Toast.makeText(this, "Only $maxPossible unique cards possible with this BIN", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             val dateMode = dateModeSpinner.selectedItem.toString()
@@ -230,7 +279,7 @@ class MainActivity : AppCompatActivity() {
                     var guard = 0
                     while (lines.size < qty && guard < qty * 20 + 1000) {
                         guard++
-                        val line = makeOne(brand, dateMode, fd, fm, fy, td, tm, ty)
+                        val line = makeOne(brand, dateMode, fd, fm, fy, td, tm, ty, randomizePrefix)
                         val number = line.substringBefore("|")
                         if (seen.add(number)) lines.add(line)
                     }
@@ -242,11 +291,11 @@ class MainActivity : AppCompatActivity() {
                             // Do NOT render 5000+ lines in the UI — it freezes and kicks the user out.
                             output.text = lines.take(100).joinToString("\n") + "\n\n... preview only (first 100 of $qty) — full $qty cards saved as TXT in Downloads"
                             val saved = saveTextToDownloads(lastFullText)
-                            status.text = "$qty unique test cards — ${brand.name} (BIN ${brand.prefix}) — preview only, full file: $saved"
+                            status.text = "${lines.size} unique test cards — ${brand.name} (BIN typed/prefix: ${brand.prefix}) — preview only, full file: $saved"
                             Toast.makeText(this, "Full $qty cards saved as TXT in Downloads", Toast.LENGTH_LONG).show()
                         } else {
                             output.text = lastFullText
-                            status.text = "$qty unique test cards generated — ${brand.name} (BIN ${brand.prefix}) — $dateMode date — dummy data only"
+                            status.text = "${lines.size} unique test cards generated — ${brand.name} (BIN typed/prefix: ${brand.prefix}) — $dateMode date — dummy data only"
                         }
                         outputScroll.post { outputScroll.scrollTo(0, 0) }
                         mainScroll.post { mainScroll.scrollTo(0, outputScroll.top) }
@@ -292,8 +341,9 @@ class MainActivity : AppCompatActivity() {
             }
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
                 checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                pendingSaveText = text
                 requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 1001)
-                status.text = "Storage permission needed to save to Downloads — allow it, then tap Save again"
+                status.text = "Storage permission needed to save to Downloads"
                 return@setOnClickListener
             }
             val saved = saveTextToDownloads(text)
