@@ -67,16 +67,20 @@ class MainActivity : AppCompatActivity() {
 
     // Detect brand from BIN as soon as the user types it.
     private fun detectBrand(bin: String): Brand {
-        val b = bin.trim()
+        val b = bin.filter { it.isDigit() }
+        val first2 = b.take(2).toIntOrNull() ?: -1
+        val first3 = b.take(3).toIntOrNull() ?: -1
+        val first4 = b.take(4).toIntOrNull() ?: -1
+        val first6 = b.take(6).toIntOrNull() ?: -1
         return when {
             b.startsWith("4") -> Brand("Visa", b, 16, 3)
-            b.startsWith("51") || b.startsWith("52") || b.startsWith("53") || b.startsWith("54") || b.startsWith("55") -> Brand("Mastercard", b, 16, 3)
+            first2 in 51..55 || first4 in 2221..2720 -> Brand("Mastercard", b, 16, 3)
             b.startsWith("34") || b.startsWith("37") -> Brand("Amex", b, 15, 4)
-            b.startsWith("6011") || b.startsWith("65") -> Brand("Discover", b, 16, 3)
-            b.startsWith("35") -> Brand("JCB", b, 16, 3)
-            b.startsWith("36") || b.startsWith("38") -> Brand("Diners", b, 14, 3)
+            b.startsWith("6011") || b.startsWith("65") || first3 in 644..649 -> Brand("Discover", b, 16, 3)
+            first4 in 3528..3589 || b.startsWith("35") -> Brand("JCB", b, 16, 3)
+            first3 in 300..305 || b.startsWith("36") || b.startsWith("38") || b.startsWith("39") -> Brand("Diners", b, 14, 3)
             b.startsWith("62") -> Brand("UnionPay", b, 16, 3)
-            b.startsWith("60") -> Brand("RuPay", b, 16, 3)
+            b.startsWith("60") || b.startsWith("81") || b.startsWith("82") || b.startsWith("508") -> Brand("RuPay", b, 16, 3)
             else -> Brand("Unknown BIN", b, 16, 3)
         }
     }
@@ -102,16 +106,29 @@ class MainActivity : AppCompatActivity() {
         toDay: Int, toMonth: Int, toYear: Int
     ): Pair<Int, Int> {
         if (mode != "Range") {
-            val year = Calendar.getInstance().get(Calendar.YEAR) + Random.nextInt(0, 9)
-            val month = 1 + Random.nextInt(0, 12)
+            val now = Calendar.getInstance()
+            val curYear = now.get(Calendar.YEAR)
+            val curMonth = now.get(Calendar.MONTH) + 1
+            val year = curYear + Random.nextInt(0, 9)
+            val month = if (year == curYear) curMonth + Random.nextInt(0, 13 - curMonth)
+                        else 1 + Random.nextInt(0, 12)
             return month to year
         }
         // Random date inside the day/month/year range, then use its month/year.
-        val from = Calendar.getInstance().apply { set(fromYear, fromMonth - 1, fromDay, 0, 0, 0) }
-        val to = Calendar.getInstance().apply { set(toYear, toMonth - 1, toDay, 23, 59, 59) }
-        val startMs = minOf(from.timeInMillis, to.timeInMillis)
-        val endMs = maxOf(from.timeInMillis, to.timeInMillis)
-        val picked = startMs + (Random.nextLong(endMs - startMs + 1))
+        // Strict calendar: 31 Feb is an error, not silently rolled into March.
+        fun strictCal(y: Int, m: Int, d: Int, endOfDay: Boolean): Calendar {
+            val cal = Calendar.getInstance()
+            cal.isLenient = false
+            cal.clear()
+            if (endOfDay) cal.set(y, m - 1, d, 23, 59, 59) else cal.set(y, m - 1, d, 0, 0, 0)
+            cal.timeInMillis // throws on invalid date
+            return cal
+        }
+        val from = strictCal(fromYear, fromMonth, fromDay, false)
+        val to = strictCal(toYear, toMonth, toDay, true)
+        require(from.timeInMillis <= to.timeInMillis) { "From date must be before To date" }
+        val span = to.timeInMillis - from.timeInMillis + 1
+        val picked = from.timeInMillis + Random.nextLong(span)
         val cal = Calendar.getInstance().apply { timeInMillis = picked }
         return (cal.get(Calendar.MONTH) + 1) to cal.get(Calendar.YEAR)
     }
@@ -161,7 +178,7 @@ class MainActivity : AppCompatActivity() {
         // Live BIN detection: as soon as a BIN is typed, show which card it is.
         binInput.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
-                val bin = s.toString().trim()
+                val bin = s.toString().filter { it.isDigit() }
                 if (bin.isEmpty()) {
                     detectedText.text = "No BIN typed — using brand above"
                 } else {
@@ -174,10 +191,21 @@ class MainActivity : AppCompatActivity() {
         })
 
         genBtn.setOnClickListener {
-            val qty = qtyInput.text.toString().toIntOrNull()?.coerceIn(1, 100000) ?: 100
-            val bin = binInput.text.toString().trim()
+            val qtyRaw = qtyInput.text.toString().toIntOrNull()
+            if (qtyRaw == null || qtyRaw < 1 || qtyRaw > 100000) {
+                status.text = "Quantity must be 1 to 100000"
+                Toast.makeText(this, "Quantity must be 1 to 100000", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val qty = qtyRaw
+            val bin = binInput.text.toString().filter { it.isDigit() }
             // BIN wins over the spinner: if a BIN is typed, build from that BIN.
             val brand = if (bin.isNotEmpty()) detectBrand(bin) else brands[brandSpinner.selectedItemPosition]
+            if (bin.isNotEmpty() && bin.length >= brand.length) {
+                status.text = "BIN is too long: ${brand.name} is ${brand.length} digits, BIN must be shorter"
+                Toast.makeText(this, "BIN is too long for ${brand.name} (${brand.length} digits)", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             val dateMode = dateModeSpinner.selectedItem.toString()
             val fd = fromDay.text.toString().toIntOrNull()?.coerceIn(1, 31) ?: 1
             val fm = fromMonth.text.toString().toIntOrNull()?.coerceIn(1, 12) ?: 1
@@ -185,22 +213,46 @@ class MainActivity : AppCompatActivity() {
             val td = toDay.text.toString().toIntOrNull()?.coerceIn(1, 31) ?: 31
             val tm = toMonth.text.toString().toIntOrNull()?.coerceIn(1, 12) ?: 12
             val ty = toYear.text.toString().toIntOrNull() ?: 2034
-            val lines = (1..qty).map { makeOne(brand, dateMode, fd, fm, fy, td, tm, ty) }
-            lastFullText = lines.joinToString("\n")
-            if (qty >= 5000) {
-                // Do NOT render 5000+ lines in the UI — it freezes and kicks the user out.
-                // Show a 100-line preview only, and save the full amount as a TXT file in Downloads.
-                output.text = lines.take(100).joinToString("\n") + "\n\n... preview only (first 100 of $qty) — full $qty cards saved as TXT in Downloads"
-                val saved = saveTextToDownloads(lastFullText)
-                status.text = "$qty test cards — ${brand.name} (BIN ${brand.prefix}) — preview only, full file: $saved"
-                Toast.makeText(this, "Full $qty cards saved as TXT in Downloads", Toast.LENGTH_LONG).show()
-            } else {
-                output.text = lastFullText
-                status.text = "$qty test cards generated — ${brand.name} (BIN ${brand.prefix}) — $dateMode date — dummy data only"
-            }
-            // Scroll the whole screen down to the results, and the results box to the top.
-            outputScroll.post { outputScroll.scrollTo(0, 0) }
-            mainScroll.post { mainScroll.scrollTo(0, outputScroll.top) }
+
+            // Generate on a background thread so 5000-100000 does not freeze the UI.
+            genBtn.isEnabled = false
+            status.text = "Generating $qty cards..."
+            Thread {
+                try {
+                    val seen = HashSet<String>(qty * 2)
+                    val lines = ArrayList<String>(qty)
+                    var guard = 0
+                    while (lines.size < qty && guard < qty * 20 + 1000) {
+                        guard++
+                        val line = makeOne(brand, dateMode, fd, fm, fy, td, tm, ty)
+                        val number = line.substringBefore("|")
+                        if (seen.add(number)) lines.add(line)
+                    }
+                    val fullText = lines.joinToString("\n")
+                    runOnUiThread {
+                        lastFullText = fullText
+                        genBtn.isEnabled = true
+                        if (qty >= 5000) {
+                            // Do NOT render 5000+ lines in the UI — it freezes and kicks the user out.
+                            output.text = lines.take(100).joinToString("\n") + "\n\n... preview only (first 100 of $qty) — full $qty cards saved as TXT in Downloads"
+                            val saved = saveTextToDownloads(lastFullText)
+                            status.text = "$qty unique test cards — ${brand.name} (BIN ${brand.prefix}) — preview only, full file: $saved"
+                            Toast.makeText(this, "Full $qty cards saved as TXT in Downloads", Toast.LENGTH_LONG).show()
+                        } else {
+                            output.text = lastFullText
+                            status.text = "$qty unique test cards generated — ${brand.name} (BIN ${brand.prefix}) — $dateMode date — dummy data only"
+                        }
+                        outputScroll.post { outputScroll.scrollTo(0, 0) }
+                        mainScroll.post { mainScroll.scrollTo(0, outputScroll.top) }
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        genBtn.isEnabled = true
+                        status.text = "Generation failed: ${e.message}"
+                        Toast.makeText(this, "Generation failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
         }
 
         clearBtn.setOnClickListener {
