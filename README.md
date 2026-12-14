@@ -18,8 +18,7 @@
 5. APK رو روی گوشی اندرویدت نصب کن
 
 ## ساخت لوکال (اختیاری)
-```bash
-./gradlew assembleDebug
-```
+این بسته `gradlew` ندارد. برای ساخت لوکال پروژه را در Android Studio باز کن و Run بزن،
+یا از GitHub Actions بالا استفاده کن.
 فایل APK این‌جا ساخته می‌شه:
 `app/build/outputs/apk/debug/app-debug.apk`
