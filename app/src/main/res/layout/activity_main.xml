@@ -68,6 +68,17 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:text="Range distribution"
+        android:layout_marginTop="8dp" />
+
+    <Spinner
+        android:id="@+id/distSpinner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:text="From — day / month / year"
         android:layout_marginTop="8dp" />
 
