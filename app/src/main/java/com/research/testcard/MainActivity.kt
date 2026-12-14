@@ -120,17 +120,37 @@ class MainActivity : AppCompatActivity() {
         return (10 - (sum % 10)) % 10
     }
 
+    private fun fullYearStart(): Int {
+        val now = Calendar.getInstance()
+        return if (now.get(Calendar.MONTH) == 0) now.get(Calendar.YEAR) else now.get(Calendar.YEAR) + 1
+    }
+
     private fun pickExpiry(
         mode: String,
         fromDay: Int, fromMonth: Int, fromYear: Int,
-        toDay: Int, toMonth: Int, toYear: Int
+        toDay: Int, toMonth: Int, toYear: Int,
+        distribution: String = "Uniform time"
     ): Pair<Int, Int> {
         if (mode != "Range") {
-            // Uniform over the next 97 months, so the current year is not clustered.
-            val now = Calendar.getInstance()
-            val offset = Random.nextInt(0, 97)
-            val total = (now.get(Calendar.YEAR) * 12 + now.get(Calendar.MONTH)) + offset
-            return (total % 12 + 1) to (total / 12)
+            // Random: full years only, equal weight per year and per month.
+            // The partial current year is excluded and this is stated in status.
+            val startYear = fullYearStart()
+            val year = startYear + Random.nextInt(0, 9)
+            val month = 1 + Random.nextInt(0, 12)
+            return month to year
+        }
+        if (distribution == "Uniform years") {
+            // Only full years fully inside [from, to], and not in the past.
+            val startYear = fullYearStart()
+            val years = (fromYear..toYear).filter { y ->
+                y >= startYear &&
+                (y > fromYear || (fromMonth == 1 && fromDay == 1)) &&
+                (y < toYear || (toMonth == 12 && toDay == 31))
+            }
+            require(years.isNotEmpty()) { "No full year inside this range for Uniform years — widen the range or use Uniform time" }
+            val year = years[Random.nextInt(0, years.size)]
+            val month = 1 + Random.nextInt(0, 12)
+            return month to year
         }
         // Random date inside the day/month/year range, then use its month/year.
         // Strict calendar: 31 Feb is an error, not silently rolled into March.
@@ -177,13 +197,13 @@ class MainActivity : AppCompatActivity() {
         else -> fallback
     }
 
-    private fun makeOne(brand: Brand, dateMode: String, fromD: Int, fromM: Int, fromY: Int, toD: Int, toM: Int, toY: Int, randomizePrefix: Boolean = false): String {
+    private fun makeOne(brand: Brand, dateMode: String, fromD: Int, fromM: Int, fromY: Int, toD: Int, toM: Int, toY: Int, randomizePrefix: Boolean = false, distribution: String = "Uniform time"): String {
         var body = if (randomizePrefix) randomPrefix(brand.name, brand.prefix) else brand.prefix
         while (body.length < brand.length - 1) {
             body += Random.nextInt(0, 10)
         }
         val number = body + luhnCheckDigit(body)
-        val (month, year) = pickExpiry(dateMode, fromD, fromM, fromY, toD, toM, toY)
+        val (month, year) = pickExpiry(dateMode, fromD, fromM, fromY, toD, toM, toY, distribution)
         val cvv = (1..brand.cvvLen).map { Random.nextInt(0, 10) }.joinToString("")
         return "$number|%02d|%02d|$cvv".format(month, year % 100)
     }
@@ -197,6 +217,7 @@ class MainActivity : AppCompatActivity() {
         val detectedText = findViewById<TextView>(R.id.detectedText)
         val qtyInput = findViewById<EditText>(R.id.qtyInput)
         val dateModeSpinner = findViewById<Spinner>(R.id.dateModeSpinner)
+        val distSpinner = findViewById<Spinner>(R.id.distSpinner)
         val fromDay = findViewById<EditText>(R.id.fromDay)
         val fromMonth = findViewById<EditText>(R.id.fromMonth)
         val fromYear = findViewById<EditText>(R.id.fromYear)
@@ -215,6 +236,7 @@ class MainActivity : AppCompatActivity() {
 
         brandSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, brands)
         dateModeSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("Random", "Range"))
+        distSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("Uniform time", "Uniform years"))
         qtyInput.setText("100")
         fromDay.setText("1"); fromMonth.setText("1"); fromYear.setText("2026")
         toDay.setText("31"); toMonth.setText("12"); toYear.setText("2034")
@@ -262,6 +284,7 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             val dateMode = dateModeSpinner.selectedItem.toString()
+            val distribution = distSpinner.selectedItem.toString()
             val fd = fromDay.text.toString().toIntOrNull()?.coerceIn(1, 31) ?: 1
             val fm = fromMonth.text.toString().toIntOrNull()?.coerceIn(1, 12) ?: 1
             val fy = fromYear.text.toString().toIntOrNull() ?: 2026
@@ -269,6 +292,16 @@ class MainActivity : AppCompatActivity() {
             val tm = toMonth.text.toString().toIntOrNull()?.coerceIn(1, 12) ?: 12
             val ty = toYear.text.toString().toIntOrNull() ?: 2034
 
+            val dateNote = when {
+                dateMode != "Range" -> "Date: Random full years ${fullYearStart()}–${fullYearStart() + 8} (partial current year excluded)"
+                distribution == "Uniform years" -> {
+                    val startYear = fullYearStart()
+                    val years = (fy..ty).filter { y -> y >= startYear && (y > fy || (fm == 1 && fd == 1)) && (y < ty || (tm == 12 && td == 31)) }
+                    if (years.isEmpty()) "Date: Uniform years — no full year in range"
+                    else "Date: years-uniform over ${years.first()}–${years.last()}" + if (years.first() > fy || years.last() < ty) " (partial years in range excluded)" else ""
+                }
+                else -> "Date: time-uniform over range"
+            }
             // Generate on a background thread so 5000-100000 does not freeze the UI.
             genBtn.isEnabled = false
             status.text = "Generating $qty cards..."
@@ -279,7 +312,7 @@ class MainActivity : AppCompatActivity() {
                     var guard = 0
                     while (lines.size < qty && guard < qty * 20 + 1000) {
                         guard++
-                        val line = makeOne(brand, dateMode, fd, fm, fy, td, tm, ty, randomizePrefix)
+                        val line = makeOne(brand, dateMode, fd, fm, fy, td, tm, ty, randomizePrefix, distribution)
                         val number = line.substringBefore("|")
                         if (seen.add(number)) lines.add(line)
                     }
@@ -291,11 +324,11 @@ class MainActivity : AppCompatActivity() {
                             // Do NOT render 5000+ lines in the UI — it freezes and kicks the user out.
                             output.text = lines.take(100).joinToString("\n") + "\n\n... preview only (first 100 of $qty) — full $qty cards saved as TXT in Downloads"
                             val saved = saveTextToDownloads(lastFullText)
-                            status.text = "${lines.size} unique test cards — ${brand.name} (BIN typed/prefix: ${brand.prefix}) — preview only, full file: $saved"
+                            status.text = "${lines.size} unique test cards — ${brand.name} (BIN typed/prefix: ${brand.prefix}) — preview only, full file: $saved — $dateNote"
                             Toast.makeText(this, "Full $qty cards saved as TXT in Downloads", Toast.LENGTH_LONG).show()
                         } else {
                             output.text = lastFullText
-                            status.text = "${lines.size} unique test cards generated — ${brand.name} (BIN typed/prefix: ${brand.prefix}) — $dateMode date — dummy data only"
+                            status.text = "${lines.size} unique test cards generated — ${brand.name} (BIN typed/prefix: ${brand.prefix}) — $dateNote — dummy data only"
                         }
                         outputScroll.post { outputScroll.scrollTo(0, 0) }
                         mainScroll.post { mainScroll.scrollTo(0, outputScroll.top) }
