@@ -31,7 +31,7 @@ class MainActivity : AppCompatActivity() {
     private var lastFullText: String = ""
 
     private fun saveTextToDownloads(text: String): String {
-        val fileName = "dummy-test-cards.txt"
+        val fileName = "dummy-test-cards-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) + ".txt"
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
@@ -77,8 +77,9 @@ class MainActivity : AppCompatActivity() {
             first2 in 51..55 || first4 in 2221..2720 -> Brand("Mastercard", b, 16, 3)
             b.startsWith("34") || b.startsWith("37") -> Brand("Amex", b, 15, 4)
             b.startsWith("6011") || b.startsWith("65") || first3 in 644..649 -> Brand("Discover", b, 16, 3)
-            first4 in 3528..3589 || b.startsWith("35") -> Brand("JCB", b, 16, 3)
-            first3 in 300..305 || b.startsWith("36") || b.startsWith("38") || b.startsWith("39") -> Brand("Diners", b, 14, 3)
+            first4 in 3528..3589 -> Brand("JCB", b, 16, 3)
+            first3 in 300..305 || b.startsWith("3095") || b.startsWith("36") || b.startsWith("38") || b.startsWith("39") -> Brand("Diners", b, 14, 3)
+            b.startsWith("5018") || b.startsWith("5020") || b.startsWith("5038") || b.startsWith("5893") || b.startsWith("6304") || b.startsWith("6759") || b.startsWith("6761") || b.startsWith("6762") || b.startsWith("6763") -> Brand("Maestro", b, 16, 3)
             b.startsWith("62") -> Brand("UnionPay", b, 16, 3)
             b.startsWith("60") || b.startsWith("81") || b.startsWith("82") || b.startsWith("508") -> Brand("RuPay", b, 16, 3)
             else -> Brand("Unknown BIN", b, 16, 3)
@@ -127,8 +128,13 @@ class MainActivity : AppCompatActivity() {
         val from = strictCal(fromYear, fromMonth, fromDay, false)
         val to = strictCal(toYear, toMonth, toDay, true)
         require(from.timeInMillis <= to.timeInMillis) { "From date must be before To date" }
-        val span = to.timeInMillis - from.timeInMillis + 1
-        val picked = from.timeInMillis + Random.nextLong(span)
+        // Never generate an expired card: start no earlier than the current month.
+        val now = Calendar.getInstance()
+        val thisMonth = strictCal(now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1, 1, false)
+        val startMs = maxOf(from.timeInMillis, thisMonth.timeInMillis)
+        require(startMs <= to.timeInMillis) { "Date range is in the past" }
+        val span = to.timeInMillis - startMs + 1
+        val picked = startMs + Random.nextLong(span)
         val cal = Calendar.getInstance().apply { timeInMillis = picked }
         return (cal.get(Calendar.MONTH) + 1) to cal.get(Calendar.YEAR)
     }
@@ -262,8 +268,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         copyBtn.setOnClickListener {
+            val text = if (lastFullText.isNotEmpty()) lastFullText else output.text.toString()
+            if (text.isBlank()) {
+                status.text = "Nothing to copy — generate cards first"
+                return@setOnClickListener
+            }
+            if (text.length > 500000) {
+                status.text = "Too large to copy (${text.length} chars) — use Save as TXT instead"
+                Toast.makeText(this, "Too large to copy — use Save as TXT", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("cards", if (lastFullText.isNotEmpty()) lastFullText else output.text))
+            cm.setPrimaryClip(ClipData.newPlainText("cards", text))
             status.text = "Copied"
         }
 
@@ -274,32 +290,15 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Nothing to save — generate cards first", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            try {
-                // Save to Downloads via MediaStore (visible in Files/Downloads).
-                // The old getExternalFilesDir() path was hidden from the user.
-                val fileName = "dummy-test-cards.txt"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                        put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                    }
-                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    if (uri == null) throw IllegalStateException("Could not create file in Downloads")
-                    contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
-                    status.text = "Saved to Downloads/$fileName"
-                    Toast.makeText(this, "Saved to Downloads/$fileName", Toast.LENGTH_LONG).show()
-                } else {
-                    val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                    val file = File(downloads, fileName)
-                    FileOutputStream(file).use { it.write(text.toByteArray()) }
-                    status.text = "Saved to ${file.absolutePath}"
-                    Toast.makeText(this, "Saved to ${file.absolutePath}", Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                status.text = "Save failed: ${e.message}"
-                Toast.makeText(this, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 1001)
+                status.text = "Storage permission needed to save to Downloads — allow it, then tap Save again"
+                return@setOnClickListener
             }
+            val saved = saveTextToDownloads(text)
+            status.text = "Saved: $saved"
+            Toast.makeText(this, "Saved: $saved", Toast.LENGTH_LONG).show()
         }
     }
 }
